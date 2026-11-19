@@ -9,7 +9,7 @@ import type { OmoEnv } from "../../src/env";
 import { claimAutoUnwedge, resetAutoUnwedge } from "../../src/sessions/autoUnwedge";
 import { ImageStore } from "../../src/sessions/images";
 import type { LadderView } from "../../src/sessions/ladder";
-import { SessionController } from "../../src/sessions/controller";
+import { SessionController, forgetGoalAutoResumes } from "../../src/sessions/controller";
 import type { Ladder } from "../../src/settings/ladder";
 import { Checkpointer } from "../../src/rewind/checkpointer";
 import { CheckpointStore } from "../../src/rewind/store";
@@ -59,6 +59,7 @@ function ofType(type: string): Frame[] {
 }
 
 beforeEach(async () => {
+  forgetGoalAutoResumes();
   daemon = await FakeDaemon.start();
   await mkdir(join(daemon.agentDir, "rpc"), { recursive: true });
   await symlink(daemon.socketPath, hostSocketPath(daemon.agentDir));
@@ -1096,6 +1097,20 @@ describe("SessionController", () => {
     const notices = () => (controller?.state.blocks ?? []).filter((block) => block.kind === "notice");
     const texts = () => notices().map((block) => (block.kind === "notice" ? block.text : ""));
     const goalPrompts = () => ofType("prompt").filter((request) => request["message"] === "/goal resume");
+    beforeEach(() => forgetGoalAutoResumes());
+
+    // Seen live (2026-11-19): OmO stopped a goal at its continuation cap while every compaction failed (gateway down);
+    // each idle-sweep reopen resumed it again, and the loop ran all night. One automatic resume per session per hour.
+    it("a_goal_the_tab_already_resumed_this_hour_is_not_resumed_again_on_the_next_reopen", async () => {
+      openWithStoppedGoal();
+      daemon.on("prompt", () => ({ data: { disposition: "handled" } }));
+      controller = await SessionController.attach(manager, SESSION_FILE);
+      await settle(() => goalPrompts().length === 1);
+      await controller.release();
+      controller = await SessionController.attach(manager, SESSION_FILE);
+      await settle(() => texts().some((text) => text.startsWith("Цель остановлена OmO")));
+      expect(goalPrompts()).toHaveLength(1);
+    });
 
     it("the_tab_resumes_the_goal_itself_and_the_person_s_message_is_delivered", async () => {
       openWithStoppedGoal();

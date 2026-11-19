@@ -25,6 +25,14 @@ import type { ModelLevel } from "./rememberedLevels";
  * «Не отправлено». A lost connection still fails at once (the client rejects every pending request on close).
  */
 const ADMISSION_TIMEOUT_MS = 30 * 60_000;
+/** When this window last resumed a stopped goal by itself, per session: at most once per GOAL_AUTO_RESUME_EVERY_MS. */
+const goalAutoResumedAt = new Map<string, number>();
+const GOAL_AUTO_RESUME_EVERY_MS = 60 * 60_000;
+/** Forgets every automatic resume (tests start each case from a window that has resumed nothing). */
+export function forgetGoalAutoResumes(): void {
+  goalAutoResumedAt.clear();
+}
+const GOAL_LEFT_STOPPED_TEXT = "Цель остановлена OmO — сама не продолжаю: в этот час её уже возобновлял. Продолжится с вашим сообщением";
 /** OmO's answer to a compact request that an `abort` stopped. */
 const COMPACTION_CANCELLED = "Compaction cancelled";
 
@@ -729,6 +737,15 @@ export class SessionController extends EventEmitter {
    */
   private async resumeStoppedGoal(): Promise<void> {
     if (this.goalResuming) return;
+    // OmO stops a goal for a reason (its continuation cap, a run it calls stalled); resuming it on every reopen of the
+    // idle sweep turned that into a loop that ran all night. Once an hour per session; after that the person decides.
+    const key = this.durableId ?? this.sessionCwd ?? "";
+    const last = goalAutoResumedAt.get(key);
+    if (last !== undefined && Date.now() - last < GOAL_AUTO_RESUME_EVERY_MS) {
+      this.noteOnce("goal-left-stopped", "warn", GOAL_LEFT_STOPPED_TEXT);
+      return;
+    }
+    goalAutoResumedAt.set(key, Date.now());
     this.goalResuming = true;
     const handle = this.handle;
     try {
