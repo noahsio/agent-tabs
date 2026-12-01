@@ -332,6 +332,10 @@ export type WebviewMessage =
   | { type: "getImage"; id: string }
   | { type: "agentOutput"; taskId: string }
   | { type: "agentCancel"; taskId: string }
+  /** Stops one item of the background list (a subagent or an eval cell); `id` "*" with `terminal-background-sessions`: every shell. */
+  | { type: "backgroundStop"; source: string; id: string }
+  /** Asks the agent, as the person's message, to stop one background shell or monitor; `id` "*": every monitor. */
+  | { type: "backgroundAsk"; source: string; id: string; label?: string }
   | { type: "settingsGet" }
   /** A settings change; `action` is checked by the section's host and may carry a key: never logged. */
   | { type: "settingsAction"; id: string; section: SettingsSection; action: Record<string, unknown> }
@@ -473,6 +477,12 @@ export function parseWebviewMessage(raw: unknown): WebviewMessage | undefined {
       return typeof raw["sessionPath"] === "string" ? { type: "openSession", sessionPath: raw["sessionPath"] } : undefined;
     case "getImage":
       return typeof raw["id"] === "string" ? { type: "getImage", id: raw["id"] } : undefined;
+    case "backgroundStop":
+      return typeof raw["source"] === "string" && typeof raw["id"] === "string" ? { type: "backgroundStop", source: raw["source"], id: raw["id"] } : undefined;
+    case "backgroundAsk":
+      return typeof raw["source"] === "string" && typeof raw["id"] === "string"
+        ? { type: "backgroundAsk", source: raw["source"], id: raw["id"], ...(typeof raw["label"] === "string" ? { label: raw["label"] } : {}) }
+        : undefined;
     case "agentOutput":
     case "agentCancel":
     case "agentDetails":

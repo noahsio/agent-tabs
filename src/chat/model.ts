@@ -153,6 +153,15 @@ export type SessionActivity = "thinking" | "tool" | "waiting_human" | "idle";
 
 export type ModelRef = { provider: string; id: string };
 
+/** One thing working in the background, as OmO's lifecycle names it: a task, an eval cell, a monitor, a shell. */
+export type BackgroundItem = { id: string; label?: string; startedAt?: number };
+
+/**
+ * One source of background work (`senpi-task` subagents, `senpi-codemode` cells, `terminal-monitors`,
+ * `terminal-background-sessions`, …): OmO's authoritative count and the items it named (at most 32; `omitted` more).
+ */
+export type BackgroundGroup = { source: string; count: number; items: BackgroundItem[]; omitted?: number };
+
 export type ChatState = {
   blocks: Block[];
   dialogs: Dialog[];
@@ -164,7 +173,7 @@ export type ChatState = {
   agents: AgentRow[];
   running: boolean;
   /** Authoritative lifecycle counts; item lists may be truncated. Questions are not background work. */
-  background?: { count: number; sources: string[] };
+  background?: { count: number; sources: string[]; groups?: BackgroundGroup[] };
   activity?: SessionActivity;
   activityTool?: string;
   thinkingLevel?: string;

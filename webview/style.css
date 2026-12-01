@@ -4825,3 +4825,126 @@ button.pill.mode-chip {
   color: var(--muted);
   font-size: 12px;
 }
+
+/* «Фоновые задачи»: opened from the line under the composer, each source a group of rows that can be stopped. */
+.wedge button.bg-open {
+  color: var(--muted);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.wedge button.bg-open:hover {
+  color: var(--fg);
+}
+
+.pop-background {
+  width: 520px;
+  overflow-wrap: anywhere;
+}
+
+.bg-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 2px 2px 6px;
+}
+
+.bg-head h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.bg-count,
+.bg-meta,
+.bg-more,
+.bg-pending,
+.bg-empty {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.bg-group {
+  padding: 6px 2px 8px;
+  border-top: 1px solid var(--line);
+}
+
+.bg-group h3 {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.bg-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 5px 0;
+}
+
+.bg-main {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.bg-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bg-meta {
+  font-family: var(--vscode-editor-font-family, monospace);
+}
+
+.bg-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.bg-actions button,
+.bg-foot button,
+.bg-group button[data-role="background-ask-all"],
+.bg-group button[data-role="background-stop-shells"] {
+  padding: 3px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: none;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.bg-actions button:hover,
+.bg-foot button:hover,
+.bg-group button[data-role="background-ask-all"],
+.bg-group button[data-role="background-stop-shells"]:hover {
+  background: var(--pop-hover);
+}
+
+.bg-actions button[data-role="background-ask"] {
+  border-color: transparent;
+  color: var(--muted);
+}
+
+.bg-group button[data-role="background-ask-all"],
+.bg-group button[data-role="background-stop-shells"] {
+  margin-top: 4px;
+}
+
+.bg-foot {
+  position: sticky;
+  bottom: -10px;
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 -10px -10px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--line);
+  background: var(--pop-bg);
+}

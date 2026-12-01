@@ -850,6 +850,20 @@ export class ChatPanel implements ApprovalPanel {
           this.warn(errorText(error));
         }
         return;
+      case "backgroundStop":
+        try {
+          if (message.id === "*" && message.source === "terminal-background-sessions") {
+            const answer = await vscode.window.showWarningMessage("Остановить все фоновые команды? OmO перезапустит сессию.", { modal: true }, { title: "Остановить" });
+            if (answer?.title === "Остановить") await controller?.stopShells();
+          } else await controller?.stopBackgroundItem(message.source, message.id);
+        } catch (error) {
+          this.warn(errorText(error));
+        }
+        return;
+      case "backgroundAsk":
+        if (message.id === "*") await controller?.askToStopMonitors();
+        else await controller?.askToStop(message.source, message.id, message.label);
+        return;
       // The ↺ menu always gets an answer: without a session (or checkpoints) every action is refused with a reason.
       case "messageActions": {
         const closed = { ok: false as const, reason: NOT_OPEN };

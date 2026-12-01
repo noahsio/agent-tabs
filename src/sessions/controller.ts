@@ -615,19 +615,68 @@ export class SessionController extends EventEmitter {
         if (task.taskId !== undefined) await this.cancelTask(task.taskId);
       }
       if (tasks.length > 0) this.note("info", `Отмена фоновых задач запрошена: ${tasks.length}`);
-      if (background.sources.includes("terminal-background-sessions")) {
+      if (background.sources.includes("senpi-codemode")) await this.stopEvalCells();
+      if (background.sources.includes("terminal-background-sessions")) await this.stopShells();
+      if (background.sources.includes("terminal-monitors")) {
         if (this.current.running || this.turnStarting) return;
-        // No interrupt or child detachment: a new turn or remaining children must prevent the unload.
-        this.noteInterrupt("Выгружаю сессию: остановить фоновые команды — подтвердил человек");
-        const result = await this.unloadSession({ force: true });
-        this.note(result.outcome === "unloaded" ? "info" : "warn",
-          result.outcome === "unloaded" ? "Фоновые команды остановлены" : `Не удалось остановить фоновые команды: ${result.reason}`);
+        if (await this.askToStopMonitors()) this.note("info", "Попросил агента остановить фоновые наблюдатели");
       }
-      const unsupported = background.sources.filter((source) => source !== "senpi-task" && source !== "terminal-background-sessions");
+      const known = ["senpi-task", "senpi-codemode", "terminal-monitors", "terminal-background-sessions"];
+      const unsupported = background.sources.filter((source) => !known.includes(source));
       if (unsupported.length > 0) this.note("warn", `Отмена этих фоновых задач через RPC недоступна: ${unsupported.join(", ")}`);
     } catch (error) {
       this.fail(error);
     }
+  }
+
+  /**
+   * Stops one item of the background list by its source: a subagent (`omo.task.cancel`) or an eval cell
+   * (`eval_cells.stop`). A background shell or monitor has no request of its own in OmO, and on macOS its process
+   * (`/bin/bash -c …` under the host) cannot be told from another's: the agent stops one (askToStop); all shells go
+   * with stopShells, all monitors with askToStopMonitors.
+   */
+  async stopBackgroundItem(source: string, id: string): Promise<void> {
+    if (source === "senpi-task") return this.cancelTask(id);
+    if (source === "senpi-codemode") {
+      await this.guarded(() => this.request("eval_cells.stop", { cellId: id }));
+      return;
+    }
+    throw new Error(`Это не остановить по одной: ${source}`);
+  }
+
+  /** The agent is asked, as the person's own message, to stop one background shell or monitor with its kill_bash. */
+  askToStop(source: string, id: string, label: string | undefined): Promise<boolean> {
+    const what = source === "terminal-monitors" ? "фоновый наблюдатель" : "фоновую команду";
+    return this.send(`Останови ${what} ${id}${label !== undefined && label !== "" ? ` («${label}»)` : ""} через kill_bash.`, "auto");
+  }
+
+  /**
+   * The agent is asked to stop every monitor of the session with kill_bash. Unloading the session does not stop them:
+   * OmO respawns its monitors when the session reopens (seen live: «restored 1 - mon_… (respawned)»).
+   */
+  askToStopMonitors(): Promise<boolean> {
+    return this.send("Останови все фоновые наблюдатели этой сессии через kill_bash.", "auto");
+  }
+
+  /**
+   * Every background shell of the session ends: OmO unloads the session and reopens it (seen live: «bash_1 exited»).
+   * Its monitors come back by themselves; askToStopMonitors stops those.
+   */
+  async stopShells(): Promise<void> {
+    if (this.current.running || this.turnStarting) return;
+    // No interrupt or child detachment: a new turn or remaining children must prevent the unload.
+    this.noteInterrupt("Выгружаю сессию: остановить фоновые команды — подтвердил человек");
+    const result = await this.unloadSession({ force: true });
+    this.note(result.outcome === "unloaded" ? "info" : "warn",
+      result.outcome === "unloaded" ? "Фоновые команды остановлены" : `Не удалось остановить фоновые команды: ${result.reason}`);
+  }
+
+  /** Stops every eval cell of the session still queued, running or detached. */
+  private async stopEvalCells(): Promise<void> {
+    const cells = await this.guarded(() => this.request<unknown>("eval_cells.list"));
+    const live = (Array.isArray(cells) ? cells : []).filter((cell): cell is Frame => isObject(cell) && ["queued", "running", "detached"].includes(String(cell["state"])));
+    for (const cell of live) await this.guarded(() => this.request("eval_cells.stop", { cellId: cell["cellId"] })).catch(() => undefined);
+    if (live.length > 0) this.note("info", `Остановлено ячеек кода: ${live.length}`);
   }
 
   /**

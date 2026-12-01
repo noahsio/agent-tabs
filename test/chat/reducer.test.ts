@@ -746,6 +746,29 @@ describe("chat reducer: redesigned-UI model", () => {
     expect(chat.background).toBeUndefined();
   });
 
+  it("keeps_what_each_background_source_names_for_the_background_list", () => {
+    const waitingOn = {
+      children: 2,
+      childSources: [{ source: "senpi-task", activeCount: 2, items: [{ id: "st_1", label: "Curator: recon a.com", startedAt: "2026-11-28T07:41:14.000Z" }, { id: " ", label: "bad" }] }],
+      background: [
+        { source: "terminal-monitors", activeCount: 1, items: [{ id: "mon_ABC", label: "applications on host" }] },
+        { source: "senpi-codemode", activeCount: 3, items: [{ id: "cell_7", label: "Read the input files" }], omittedItems: 2 },
+        { source: "terminal-background-sessions", activeCount: 0 },
+      ],
+      human: [],
+    };
+    const chat = applyFrame(initialState(), { type: "session_lifecycle", lifecycle: { state: "waiting_background", seq: 4, waitingOn } });
+    expect(chat.background).toEqual({
+      count: 6,
+      sources: ["terminal-monitors", "senpi-codemode"],
+      groups: [
+        { source: "senpi-task", count: 2, items: [{ id: "st_1", label: "Curator: recon a.com", startedAt: Date.parse("2026-11-28T07:41:14.000Z") }] },
+        { source: "terminal-monitors", count: 1, items: [{ id: "mon_ABC", label: "applications on host" }] },
+        { source: "senpi-codemode", count: 3, items: [{ id: "cell_7", label: "Read the input files" }], omitted: 2 },
+      ],
+    });
+  });
+
   it("a_run_the_host_already_stopped_is_not_running", () => {
     const life = (lifecycle: object) => ({ type: "session_lifecycle", lifecycle });
     // a turn whose model request errored out: turn_end and agent_end arrive, agent_settled never does, and the
