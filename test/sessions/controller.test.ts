@@ -774,6 +774,19 @@ describe("SessionController", () => {
     expect(controller.state.suggestion).toBe("проверь логи");
   });
 
+  it("stops_one_background_cell_or_task_by_its_source_and_asks_the_agent_for_a_shell", async () => {
+    daemon.on("eval_cells.stop", (request) => ({ data: { cellId: request["cellId"], state: "cancelled" } }));
+    daemon.on("extension_request", () => ({ data: { kind: "cancelled" } }));
+    controller = await SessionController.create(manager, "/tmp");
+    await controller.stopBackgroundItem("senpi-codemode", "cell_7");
+    expect(ofType("eval_cells.stop").at(-1)).toMatchObject({ cellId: "cell_7", sessionId: "rpc-1" });
+    await controller.stopBackgroundItem("senpi-task", "st_1");
+    expect(ofType("extension_request").at(-1)).toMatchObject({ name: "omo.task.cancel", data: { task_id: "st_1" } });
+    await expect(controller.stopBackgroundItem("terminal-background-sessions", "bash_1")).rejects.toThrow("не остановить по одной");
+    expect(await controller.askToStop("terminal-background-sessions", "bash_1", "sleep 90")).toBe(true);
+    expect(ofType("prompt").at(-1)?.["message"]).toBe("Останови фоновую команду bash_1 («sleep 90») через kill_bash.");
+  });
+
   it("makes_no_guess_after_stop_or_an_error", async () => {
     controller = await SessionController.create(manager, "/tmp");
     let asked = 0;

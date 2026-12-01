@@ -375,3 +375,48 @@ describe("ChatView", () => {
     expect(modal.hidden).toBe(true);
   });
 });
+
+describe("the background list", () => {
+  const groups = [
+    { source: "senpi-task", count: 2, items: [{ id: "st_1", label: "Curator: recon a.com", startedAt: Date.now() - 5 * 60_000 }] },
+    { source: "terminal-monitors", count: 1, items: [{ id: "mon_ABC", label: "applications on host" }] },
+    { source: "terminal-background-sessions", count: 1, items: [{ id: "bash_3", label: "sleep 900" }] },
+  ];
+  const open = (): HTMLElement => {
+    show({ running: false, background: { count: 4, sources: ["terminal-monitors", "terminal-background-sessions"], groups } });
+    (root.querySelector('[data-role="background-open"]') as HTMLButtonElement).click();
+    return root.querySelector('[data-popover="background"]') as HTMLElement;
+  };
+  const rowButton = (pop: HTMLElement, item: string, role: string): HTMLButtonElement | null => pop.querySelector(`[data-item="${item}"] [data-role="${role}"]`);
+
+  it("opens_from_the_line_under_the_composer_grouped_by_source", () => {
+    const pop = open();
+    expect(pop.hidden).toBe(false);
+    expect([...pop.querySelectorAll("h3")].map((h) => h.textContent)).toEqual(["Субагенты · 2", "Наблюдатели · 1", "Фоновые команды · 1"]);
+    expect(pop.querySelector('[data-item="st_1"] .bg-meta')?.textContent).toBe("st_1 · идёт 5 мин");
+    expect(pop.querySelector('[data-source="senpi-task"] .bg-more')?.textContent).toBe("и ещё 1 без названия");
+    expect(rowButton(pop, "st_1", "background-ask")).toBeNull(); // a subagent is stopped here, not by asking
+    expect(rowButton(pop, "bash_3", "background-stop")).toBeNull(); // a shell has no stop of its own
+    expect(rowButton(pop, "mon_ABC", "background-stop")).toBeNull(); // nor a monitor: the agent or the shared button
+    expect(pop.querySelector('[data-source="terminal-monitors"] [data-role="background-ask-all"]')).not.toBeNull(); // monitors: only the agent stops them
+    expect(pop.querySelector('[data-source="terminal-background-sessions"] [data-role="background-stop-shells"]')).not.toBeNull();
+  });
+
+  it("each_button_posts_its_action_and_the_row_waits", () => {
+    const pop = open();
+    (rowButton(pop, "st_1", "background-stop") as HTMLButtonElement).click();
+    (rowButton(pop, "bash_3", "background-ask") as HTMLButtonElement).click();
+    (pop.querySelector('[data-role="background-stop-shells"]') as HTMLButtonElement).click();
+    (pop.querySelector('[data-role="background-ask-all"]') as HTMLButtonElement).click();
+    (pop.querySelector('[data-role="background-stop-all"]') as HTMLButtonElement).click();
+    expect(posted).toEqual([
+      { type: "backgroundStop", source: "senpi-task", id: "st_1" },
+      { type: "backgroundAsk", source: "terminal-background-sessions", id: "bash_3", label: "sleep 900" },
+      { type: "backgroundStop", source: "terminal-background-sessions", id: "*" },
+      { type: "backgroundAsk", source: "terminal-monitors", id: "*" },
+      { type: "stop" },
+    ]);
+    expect(pop.querySelector('[data-item="st_1"] .bg-pending')?.textContent).toBe("Останавливаю…");
+  });
+});
+

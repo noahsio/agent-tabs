@@ -14,6 +14,8 @@ export type ComposerOptions = {
   codec?: ImageCodec;
   /** Popover triggers; each gets the button it was opened from. */
   onAgents?: (anchor: HTMLElement) => void;
+  /** The «Ход завершён · фоновых задач» line was clicked: the background list opens over it. */
+  onBackground?: (anchor: HTMLElement) => void;
   onModel?: (anchor: HTMLElement) => void;
   /** The context ring was clicked: ask before compacting (the confirmation posts `compact`). */
   onCompact?: () => void;
@@ -442,7 +444,11 @@ export class Composer {
     this.stop.hidden = !state.running && !background && !compacting;
     this.stop.title = compacting ? "Остановить сжатие" : background ? "Остановить фоновые задачи" : "Остановить агента";
     this.backgroundLine.hidden = !background;
-    this.backgroundLine.textContent = background ? `Ход завершён · фоновых задач: ${state.background?.count}` : "";
+    this.backgroundLine.replaceChildren(
+      ...(background
+        ? [button(`Ход завершён · фоновых задач: ${state.background?.count}`, { class: "link bg-open", "data-role": "background-open", title: "Показать фоновые задачи" }, () => this.options.onBackground?.(this.backgroundLine))]
+        : []),
+    );
 
     const models = message.models ?? [];
     const auto = tab.modelMode === "auto";

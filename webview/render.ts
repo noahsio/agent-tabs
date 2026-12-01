@@ -24,6 +24,7 @@ import type { LoginEvent } from "../src/settings/accounts";
 import type { SettingsSection, SettingsState } from "../src/settings/protocol";
 import { ActionsMenu } from "./actionsMenu";
 import { AgentMap } from "./agentMap";
+import { BackgroundPopover } from "./backgroundPopover";
 import { Composer } from "./composer";
 import { DeferredPopover } from "./deferredPopover";
 import { deciderStep, Dock } from "./dock";
@@ -61,6 +62,7 @@ export class ChatView {
   private readonly sessionsPopover: SessionsPopover;
   private readonly deferredPopover: DeferredPopover;
   private readonly agentMap: AgentMap;
+  private readonly backgroundPopover: BackgroundPopover;
   private readonly modelPopover: ModelPopover;
   private readonly slashMenu: SlashMenu;
   private readonly actionsMenu: ActionsMenu;
@@ -107,6 +109,7 @@ export class ChatView {
     this.sessionsPopover = new SessionsPopover(post, choose, () =>
       this.popovers.open(this.deferredPopover, { anchor: headerRoot, side: "below" }));
     this.agentMap = new AgentMap(post, choose);
+    this.backgroundPopover = new BackgroundPopover(post);
     this.modelPopover = new ModelPopover(post, choose);
     this.rewindConfirm = new RewindConfirm(post);
     this.compactConfirm = new CompactConfirm(post);
@@ -159,6 +162,7 @@ export class ChatView {
     this.composer = new Composer(composerRoot, post, {
       dropZone: root,
       onAgents: (anchor) => this.popovers.toggle(this.agentMap, { anchor, side: "center" }), // a modal over the tab
+      onBackground: (anchor) => this.popovers.toggle(this.backgroundPopover, above(anchor)),
       onModel: (anchor) => this.popovers.toggle(this.modelPopover, { ...above(anchor), stretch: true }),
       onCompact: () => this.compactConfirm.open(() => this.composer.input.focus()),
       onSlash: (anchor) => this.popovers.toggle(this.actionsMenu, { ...above(anchor), stretch: true }), // the model picker's edges
@@ -227,7 +231,7 @@ export class ChatView {
     root.replaceChildren(headerRoot, this.banner, feedRoot, composerRoot, this.composer.overlay, this.lightbox.element, this.rewindConfirm.element, this.compactConfirm.element);
     // The composer floats over the feed's bottom (CSS); the feed keeps room for it as it grows with text and attachments.
     new ResizeObserver(() => this.feed.setBottomInset(composerRoot.offsetHeight)).observe(composerRoot);
-    for (const popover of [this.sessionsPopover, this.deferredPopover, this.agentMap, this.modelPopover, this.slashMenu, this.actionsMenu, this.settingsModal, this.messageMenu, this.reconnectDetails])
+    for (const popover of [this.sessionsPopover, this.deferredPopover, this.agentMap, this.backgroundPopover, this.modelPopover, this.slashMenu, this.actionsMenu, this.settingsModal, this.messageMenu, this.reconnectDetails])
       this.popovers.register(popover);
   }
 
@@ -245,6 +249,7 @@ export class ChatView {
     this.dock.setDialogs(state.dialogs);
     this.dock.setRunning(state.running);
     this.agentMap.update(message);
+    this.backgroundPopover.update(message);
     this.modelPopover.update(message);
     this.slashMenu.setHidden(message.hiddenCommands);
     this.slashMenu.setCommands(message.commands);
