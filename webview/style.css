@@ -4829,8 +4829,7 @@ button.pill.mode-chip {
 /* «Фоновые задачи»: opened from the line under the composer, each source a group of rows that can be stopped. */
 .wedge button.bg-open {
   color: var(--muted);
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
+  text-decoration: none;
 }
 
 .wedge button.bg-open:hover {
