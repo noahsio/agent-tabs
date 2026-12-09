@@ -7,5 +7,6 @@ docs/superpowers/notes/
 docs/superpowers/plans/
 tools/live-checks/
 node_modules
+.DS_Store
 dist/
 *.vsix
