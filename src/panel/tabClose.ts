@@ -6,6 +6,8 @@ export type TabCloseDeps = {
   delayMs: number;
   /** True once the extension is being shut down (deactivate): the session is let go, never closed. */
   shuttingDown: () => boolean;
+  /** True when the person chose to end a closed tab's work without the question (agentTabs.endWorkOnTabClose). */
+  alwaysEnd: () => boolean;
   /** The person's answer to `question`: true for «Завершить». */
   ask: (question: string) => Promise<boolean>;
   log?: (text: string) => void;
@@ -21,7 +23,8 @@ export function stillWorking(state: Pick<ChatState, "running" | "background">): 
 /**
  * What a closed tab does with its session. After `delayMs` it closes the session in OmO, so its turn, shells, monitors
  * and kernels end, unless the extension is shutting down meanwhile (a reload keeps every session, as before). While a
- * turn or background work still runs, the person is asked first; anything but «Завершить» only lets go of the session.
+ * turn or background work still runs, the person is asked first, unless they chose to always end it; anything but
+ * «Завершить» only lets go of the session.
  */
 export async function onTabClosed(controller: Pick<SessionController, "state" | "close" | "release">, title: string, deps: TabCloseDeps): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, deps.delayMs));
@@ -30,7 +33,7 @@ export async function onTabClosed(controller: Pick<SessionController, "state" | 
     return;
   }
   const working = stillWorking(controller.state);
-  if (working !== undefined && !(await deps.ask(`Вкладка «${title}» закрыта, но в сессии ещё работают: ${working}. Завершить их?`))) {
+  if (working !== undefined && !deps.alwaysEnd() && !(await deps.ask(`Вкладка «${title}» закрыта, но в сессии ещё работают: ${working}. Завершить их?`))) {
     deps.log?.(`Сессия «${title}» оставлена работать: ${working}`);
     await controller.release();
     return;

@@ -487,6 +487,8 @@ export function activate(context: vscode.ExtensionContext): void {
     host.tabClose = {
       delayMs: TAB_CLOSE_DELAY_MS,
       shuttingDown: () => shuttingDown,
+      // Read on each close: switching the setting takes effect from the next closed tab.
+      alwaysEnd: () => vscode.workspace.getConfiguration("agentTabs").get<boolean>("endWorkOnTabClose") === true,
       ask: async (question) => (await vscode.window.showWarningMessage(question, "Завершить", "Оставить")) === "Завершить",
       log,
     };

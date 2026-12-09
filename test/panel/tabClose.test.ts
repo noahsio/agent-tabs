@@ -21,7 +21,7 @@ function session(state: Pick<ChatState, "running" | "background">, closed = true
 
 function deps(over: Partial<TabCloseDeps> = {}): TabCloseDeps & { asked: string[] } {
   const asked: string[] = [];
-  return { delayMs: 0, shuttingDown: () => false, ask: async (question) => (asked.push(question), true), asked, ...over };
+  return { delayMs: 0, shuttingDown: () => false, alwaysEnd: () => false, ask: async (question) => (asked.push(question), true), asked, ...over };
 }
 
 describe("onTabClosed", () => {
@@ -44,6 +44,15 @@ describe("onTabClosed", () => {
     const no = session(busy);
     await onTabClosed(no.controller, "Тема", deps({ ask: async () => false }));
     expect(no.calls).toEqual(["release"]);
+  });
+
+  it("ends_busy_work_without_asking_when_the_person_chose_always", async () => {
+    const { controller, calls } = session({ running: true, background: { count: 1, sources: ["terminal-monitors"] } });
+    // «Оставить», were the question shown: the close happens only because it is not
+    const asked: string[] = [];
+    await onTabClosed(controller, "Тема", deps({ alwaysEnd: () => true, ask: async (question) => (asked.push(question), false) }));
+    expect(calls).toEqual(["close"]);
+    expect(asked).toEqual([]);
   });
 
   it("only_lets_go_when_the_extension_shuts_down_meanwhile", async () => {
