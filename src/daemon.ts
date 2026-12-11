@@ -519,6 +519,14 @@ export class DaemonManager extends EventEmitter {
    */
   private async startHost(location: HostLocation): Promise<RpcClient> {
     const fail = (message: string): Error => new Error(redact(message, this.env.secrets));
+    // A host of ours still holding the socket did not answer the handshake: it is alive and busy. Another one could
+    // only lose the bind, after loading a whole second omo on a machine that is short of memory already (on m4,
+    // 2026-12-11, a host deep in swap got six of them in a row). The attempt fails; the reconnect loop asks again.
+    for (const pid of await this.processes.hostPids(location.socket)) {
+      if (await this.processes.listensOn(pid, location.socket)) {
+        throw fail(`хост omo (pid ${pid}) занят и не ответил: жду его, второй не запускаю`);
+      }
+    }
     try {
       this.beforeLaunch();
     } catch (error) {

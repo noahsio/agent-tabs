@@ -240,6 +240,16 @@ describe("DaemonManager", () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
+  it("a_host_of_ours_that_does_not_answer_is_not_doubled_by_a_second_start", async () => {
+    await daemon.stop();
+    daemon = await FakeDaemon.start({ badServerProof: true }); // our host holds the socket but no handshake completes
+    await linkSocket();
+    const spawnFn = fakeSpawn();
+    manager = new DaemonManager(envFor(daemon.agentDir), { spawn: spawnFn, processes: fakeProcesses(hostSocketPath(daemon.agentDir)) });
+    await expect(manager.client()).rejects.toThrow(`хост omo (pid ${FAKE_PID}) занят`);
+    expect(spawnFn).not.toHaveBeenCalled();
+  });
+
   it("host_not_ready_in_time_fails_and_is_stopped", async () => {
     const processes = fakeProcesses(hostSocketPath(daemon.agentDir));
     manager = new DaemonManager(envFor(daemon.agentDir), { spawn: fakeSpawn(() => undefined), processes, readyTimeoutMs: 300 });
