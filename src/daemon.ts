@@ -174,8 +174,16 @@ export async function socketFds(pid: number, socket: string): Promise<number> {
   } catch {
     return 0; // no such process, or nothing open
   }
-  const names = new Set([socket, realOf(socket)].map((file) => `n${file}`));
-  return stdout.split("\n").filter((line) => names.has(line)).length;
+  const paths = [socket, realOf(socket)];
+  const names = new Set(paths.map((file) => `n${file}`));
+  // omo binds at `<socket>.bind-<id>/s` and hard-links the path to it, and lsof names the listener and every accepted
+  // client by that bound path (measured on m4, 2026-12-11): without it a live host reads as holding nothing.
+  const boundAt = (line: string): boolean =>
+    paths.some((file) => {
+      const prefix = `n${file}.bind-`;
+      return line.startsWith(prefix) && line.endsWith("/s") && !line.slice(prefix.length, -2).includes("/");
+    });
+  return stdout.split("\n").filter((line) => names.has(line) || boundAt(line)).length;
 }
 
 /** True when `pid` holds a unix socket bound at `socket`. */
