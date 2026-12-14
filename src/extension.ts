@@ -125,6 +125,10 @@ function workspaceFolder(): string | undefined {
   return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 }
 
+/** A closed tab waits this long before it closes its session: a window reload or quit ends the extension first. */
+const TAB_CLOSE_DELAY_MS = 3_000;
+let shuttingDown = false;
+
 export function activate(context: vscode.ExtensionContext): void {
   const channel = vscode.window.createOutputChannel("Agent Tabs");
   // Read once: this window's environment is fixed for the life of the extension host, never another one's.
@@ -467,7 +471,26 @@ export function activate(context: vscode.ExtensionContext): void {
       if (vscode.workspace.getConfiguration("agentTabs").get<boolean>("promptSuggestions") === false) return undefined;
       // How the person replies in this project's other sessions: Sonnet writes the guess the way they would.
       const examples = sessionPath === undefined ? undefined : await projectStyleExamples(sessionPath).catch(() => undefined);
-      return generateSuggestion(paths, withStyleExamples(conversation, examples));
+      // The gateway's own failures pass silently to the next one; the log keeps them for the person.
+      const watched: typeof fetch = async (input, init) => {
+        try {
+          const response = await fetch(input, init);
+          if (!response.ok) log(`Подсказка: шлюз ответил ${response.status}`);
+          return response;
+        } catch (error) {
+          log(`Подсказка: шлюз недоступен: ${error instanceof Error ? error.message : String(error)}`);
+          throw error;
+        }
+      };
+      return generateSuggestion(paths, withStyleExamples(conversation, examples), watched);
+    };
+    host.tabClose = {
+      delayMs: TAB_CLOSE_DELAY_MS,
+      shuttingDown: () => shuttingDown,
+      // Read on each close: switching the setting takes effect from the next closed tab.
+      alwaysEnd: () => vscode.workspace.getConfiguration("agentTabs").get<boolean>("endWorkOnTabClose") === true,
+      ask: async (question) => (await vscode.window.showWarningMessage(question, "Завершить", "Оставить")) === "Завершить",
+      log,
     };
     settings.register(new LadderHost({ paths, models: () => roles.modelOptions(), changed: () => settings.emit("changed") }));
     let hiddenCommands: readonly string[] = readHiddenCommands(paths); // one array until it changes: the tabs' deltas compare by reference
@@ -683,6 +706,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
 /** Closes the socket only; the daemon and its sessions keep running. */
 export function deactivate(): void {
+  shuttingDown = true; // a tab closed from here on (a reload, a quit) lets its session go, never closes it
   void connections?.dispose();
   connections = undefined;
   daemon?.dispose();

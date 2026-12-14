@@ -22,6 +22,8 @@ export class RpcError extends Error {
 type Frame = Record<string, unknown>;
 
 interface Pending {
+  type: string;
+  timeoutMs: number;
   resolve: (data: unknown) => void;
   reject: (error: RpcError) => void;
   timer: NodeJS.Timeout;
@@ -34,6 +36,17 @@ interface AuthOffer {
 }
 
 const HANDSHAKE_TIMEOUT_MS = 15_000;
+/**
+ * How long a request the host acknowledged with a `queued` record may wait for its answer (rpc.md, «Host
+ * self-observation»): every in-process session shares one loop, so a busy host answers an accepted open late (measured
+ * after 57 s). Giving up at the plain deadline only asks again: on m4 (2026-12-11) a host deep in swap got some 35
+ * repeated opens from re-opened tabs, each one more work for it, and served nobody until the windows were closed.
+ * A caller's own longer deadline is never shortened; requests not listed keep theirs.
+ */
+const QUEUED_DEADLINE_MS = new Map<string, number>([
+  ["open_session", 10 * 60_000],
+  ["prompt", 5 * 60_000],
+]);
 const CLIENT_CAPABILITIES = ["extension_events", "question"];
 
 function isFrame(value: unknown): value is Frame {
@@ -192,7 +205,7 @@ export class RpcClient extends EventEmitter {
         this.pending.delete(id);
         reject(new RpcError("timeout", `${type} timed out after ${timeoutMs} ms`));
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { type, timeoutMs, resolve, reject, timer });
       this.write({ ...fields, id, type });
     });
   }
@@ -216,7 +229,10 @@ export class RpcClient extends EventEmitter {
   }
 
   private dispatch(frame: Frame): void {
-    if (frame["type"] === "queued") return;
+    if (frame["type"] === "queued") {
+      this.acknowledge(frame);
+      return;
+    }
     if (frame["type"] !== "response") {
       this.emit("frame", frame);
       return;
@@ -234,6 +250,22 @@ export class RpcClient extends EventEmitter {
     const message = typeof frame["error"] === "string" ? frame["error"] : "request failed";
     const data = isFrame(frame["errorData"]) ? frame["errorData"] : undefined;
     entry.reject(new RpcError(code, message, data));
+  }
+
+  /** The host took a request into its queue: a listed one now waits for its turn instead of its own deadline. */
+  private acknowledge(frame: Frame): void {
+    const id = frame["for_request"];
+    if (typeof id !== "string") return;
+    const entry = this.pending.get(id);
+    const deadline = entry === undefined ? undefined : QUEUED_DEADLINE_MS.get(entry.type);
+    if (entry === undefined || deadline === undefined || deadline <= entry.timeoutMs) return;
+    const position = typeof frame["position"] === "number" ? `, position ${frame["position"]} in the host's queue` : "";
+    clearTimeout(entry.timer);
+    entry.timeoutMs = deadline;
+    entry.timer = setTimeout(() => {
+      this.pending.delete(id);
+      entry.reject(new RpcError("timeout", `${entry.type} timed out after ${deadline} ms${position}`));
+    }, deadline);
   }
 
   private onClosed(error: Error | undefined): void {

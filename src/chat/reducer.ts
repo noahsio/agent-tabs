@@ -1,4 +1,4 @@
-import type { AgentRow, AgentStatus, Answer, AnsweredQuestion, Block, ChatState, Dialog, ImageRef, ModelRef, SessionActivity } from "./model";
+import type { AgentRow, AgentStatus, Answer, AnsweredQuestion, BackgroundGroup, BackgroundItem, Block, ChatState, Dialog, ImageRef, ModelRef, SessionActivity } from "./model";
 import { providerStop, type ProviderStop, type ProviderStopKind } from "./providerStop";
 import { todoCall } from "./todo";
 
@@ -868,6 +868,18 @@ export function goalCardNotice(frame: unknown): boolean {
   return /^Goal (active|paused|blocked|complete)\n/.test(asString(frame["message"]) ?? "");
 }
 
+/** One `waitingOn` source as the tab keeps it: its count and the items OmO listed (bad ones dropped, as OmO does). */
+function backgroundGroup(source: Json): BackgroundGroup {
+  const items = (Array.isArray(source["items"]) ? source["items"] : []).flatMap((item): BackgroundItem[] => {
+    if (!isObject(item) || typeof item["id"] !== "string" || item["id"].trim() === "") return [];
+    const label = asString(item["label"]) || asString(item["description"]);
+    const startedAt = typeof item["startedAt"] === "string" ? parseTime(item["startedAt"]) : typeof item["startedAtMs"] === "number" ? item["startedAtMs"] : undefined;
+    return [{ id: item["id"], ...(label ? { label } : {}), ...(startedAt !== undefined ? { startedAt } : {}) }];
+  });
+  const omitted = typeof source["omittedItems"] === "number" && source["omittedItems"] > 0 ? source["omittedItems"] : undefined;
+  return { source: String(source["source"]), count: source["activeCount"] as number, items, ...(omitted !== undefined ? { omitted } : {}) };
+}
+
 /** The lifecycle's own word on the turn, applied to a state: the verb it names, or the turn's end. */
 export function applyLifecycle(s: ChatState, lifecycle: unknown): ChatState {
   if (isObject(lifecycle) && isObject(lifecycle["waitingOn"])) {
@@ -876,7 +888,9 @@ export function applyLifecycle(s: ChatState, lifecycle: unknown): ChatState {
       .filter((source): source is Json => isObject(source) && source["source"] !== "ask-user" && typeof source["activeCount"] === "number" && source["activeCount"] > 0);
     const count = (typeof waitingOn["children"] === "number" ? waitingOn["children"] : 0) +
       sources.reduce((total, source) => total + source["activeCount"], 0);
-    const background = count > 0 ? { count, sources: sources.map((source) => String(source["source"])) } : undefined;
+    const children = Array.isArray(waitingOn["childSources"]) ? waitingOn["childSources"].filter((source): source is Json => isObject(source) && typeof source["activeCount"] === "number" && source["activeCount"] > 0) : [];
+    const groups = [...children, ...sources].map(backgroundGroup);
+    const background = count > 0 ? { count, sources: sources.map((source) => String(source["source"])), ...(groups.length > 0 ? { groups } : {}) } : undefined;
     if (JSON.stringify(background) !== JSON.stringify(s.background)) s = { ...s, background };
   }
   const running = lifecycleRunning(lifecycle);
@@ -1043,8 +1057,21 @@ function taskRow(task: Json): AgentRow | undefined {
   if (startedAt !== undefined) row.startedAt = startedAt;
   const endedAt = row.status === "done" || row.status === "error" ? parseTime(task["updated_at"]) : undefined;
   if (endedAt !== undefined) row.endedAt = endedAt;
-  const tokens = isObject(task["run_stats"]) ? task["run_stats"]["total_tokens"] : undefined;
-  if (typeof tokens === "number" && Number.isFinite(tokens) && tokens >= 0) row.tokens = tokens;
+  const stats = isObject(task["run_stats"]) ? task["run_stats"] : undefined;
+  const count = (key: string): number | undefined => {
+    const value = stats?.[key];
+    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+  };
+  const tokens = count("total_tokens");
+  if (tokens !== undefined) row.tokens = tokens;
+  const turns = count("turns");
+  const prompt = (count("input_tokens") ?? 0) + (count("cache_read_tokens") ?? 0) + (count("cache_write_tokens") ?? 0);
+  if (turns !== undefined && turns > 0) {
+    row.turns = turns;
+    if (prompt > 0) row.contextTokens = Math.round(prompt / turns);
+  }
+  const output = count("output_tokens");
+  if (output !== undefined) row.outputTokens = output;
   const childSession = asString(task["child_session_id"]);
   if (childSession) row.childSession = childSession;
   return row;

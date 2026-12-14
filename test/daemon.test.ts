@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, lstatSync, readlinkSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -238,6 +238,16 @@ describe("DaemonManager", () => {
     const started = Date.now();
     await expect(manager.client()).rejects.toThrow("exited");
     expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("a_host_of_ours_that_does_not_answer_is_not_doubled_by_a_second_start", async () => {
+    await daemon.stop();
+    daemon = await FakeDaemon.start({ badServerProof: true }); // our host holds the socket but no handshake completes
+    await linkSocket();
+    const spawnFn = fakeSpawn();
+    manager = new DaemonManager(envFor(daemon.agentDir), { spawn: spawnFn, processes: fakeProcesses(hostSocketPath(daemon.agentDir)) });
+    await expect(manager.client()).rejects.toThrow(`хост omo (pid ${FAKE_PID}) занят`);
+    expect(spawnFn).not.toHaveBeenCalled();
   });
 
   it("host_not_ready_in_time_fails_and_is_stopped", async () => {
@@ -666,6 +676,23 @@ describe("DaemonManager", () => {
       expect(await listensOn(process.pid, sock)).toBe(true);
       expect(await listensOn(process.pid, join(dir, "other.sock"))).toBe(false);
       expect(await listensOn(999_999, sock)).toBe(false);
+    } finally {
+      server.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.runIf(process.platform === "darwin")("listens_on_sees_a_host_that_bound_a_private_path_and_linked_ours_to_it", async () => {
+    const dir = realpathSync(await mkdtemp(join(tmpdir(), "lsn-")));
+    const sock = join(dir, "agent-tabs.sock");
+    const bindDir = `${sock}.bind-ce03c93c1768`;
+    await mkdir(bindDir);
+    const server = createServer().listen(join(bindDir, "s"));
+    await new Promise((resolve) => server.once("listening", resolve));
+    try {
+      await link(join(bindDir, "s"), sock); // what omo does: lsof keeps naming the listener by the bound path
+      expect(await listensOn(process.pid, sock)).toBe(true);
+      expect(await listensOn(process.pid, join(dir, "other.sock"))).toBe(false);
     } finally {
       server.close();
       await rm(dir, { recursive: true, force: true });

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RpcClient, RpcError } from "../../src/rpc/client";
 import { FakeDaemon, type Frame } from "../helpers/fakeDaemon";
 
@@ -16,6 +16,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   for (const client of clients.splice(0)) client.close();
   await daemon.stop();
 });
@@ -91,6 +92,37 @@ describe("RpcClient", () => {
     client.on("frame", (frame: Frame) => frames.push(frame));
     await expect(client.request("never", {}, 50)).rejects.toMatchObject({ code: "timeout" });
     expect(frames).toEqual([]);
+  });
+
+  describe("an open the host queued", () => {
+    let openId = "";
+    let client: RpcClient;
+    let opened: Promise<unknown>;
+
+    beforeEach(async () => {
+      daemon.on("open_session", (request) => {
+        openId = String(request["id"]);
+        return { silent: true, frames: [{ type: "queued", for_request: openId, position: 3, in_flight: 3 }] };
+      });
+      daemon.on("ping", () => ({ data: "pong" }));
+      client = await connect();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      opened = client.request("open_session", {}, 50);
+      opened.catch(() => undefined);
+      // the daemon answers in order: once the ping is back, the open's `queued` record has been read
+      expect(await client.request("ping")).toBe("pong");
+    });
+
+    it("waits_for_its_answer_past_its_own_deadline", async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+      daemon.push({ type: "response", id: openId, command: "open_session", success: true, data: "opened" });
+      expect(await opened).toBe("opened");
+    });
+
+    it("still_times_out_after_the_queue_deadline_and_names_its_place", async () => {
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      await expect(opened).rejects.toMatchObject({ code: "timeout", message: expect.stringContaining("position 3") });
+    });
   });
 
   it("emits_frames_and_close", async () => {

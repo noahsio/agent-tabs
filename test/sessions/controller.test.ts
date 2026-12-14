@@ -761,6 +761,33 @@ describe("SessionController", () => {
     expect(controller.state.suggestion).toBeUndefined();
   });
 
+  it("guesses_even_while_monitors_run_in_the_background", async () => {
+    controller = await SessionController.create(manager, "/tmp");
+    controller.setSuggester(async () => "проверь логи");
+    await controller.send("подними панель", "auto");
+    daemon.push(frame({ type: "agent_start" }));
+    daemon.push(frame({ type: "message_start", message: { role: "user", content: [{ type: "text", text: "подними панель" }], clientMessageId: ofType("prompt").at(-1)?.["clientMessageId"] } }));
+    daemon.push(frame({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Поднял, слежу за логами." }], stopReason: "endTurn" } }));
+    daemon.push(frame({ type: "session_lifecycle", lifecycle: { state: "waiting_background", seq: 9, runId: "r", waitingOn: { children: 0, background: [{ source: "terminal-monitors", activeCount: 4 }], human: [] } } }));
+    daemon.push(frame({ type: "agent_settled" }));
+    await settle(() => controller?.state.suggestion !== undefined);
+    expect(controller.state.background?.count).toBe(4); // the monitors still run: the guess does not wait for them
+    expect(controller.state.suggestion).toBe("проверь логи");
+  });
+
+  it("stops_one_background_cell_or_task_by_its_source_and_asks_the_agent_for_a_shell", async () => {
+    daemon.on("eval_cells.stop", (request) => ({ data: { cellId: request["cellId"], state: "cancelled" } }));
+    daemon.on("extension_request", () => ({ data: { kind: "cancelled" } }));
+    controller = await SessionController.create(manager, "/tmp");
+    await controller.stopBackgroundItem("senpi-codemode", "cell_7");
+    expect(ofType("eval_cells.stop").at(-1)).toMatchObject({ cellId: "cell_7", sessionId: "rpc-1" });
+    await controller.stopBackgroundItem("senpi-task", "st_1");
+    expect(ofType("extension_request").at(-1)).toMatchObject({ name: "omo.task.cancel", data: { task_id: "st_1" } });
+    await expect(controller.stopBackgroundItem("terminal-background-sessions", "bash_1")).rejects.toThrow("не остановить по одной");
+    expect(await controller.askToStop("terminal-background-sessions", "bash_1", "sleep 90")).toBe(true);
+    expect(ofType("prompt").at(-1)?.["message"]).toBe("Останови фоновую команду bash_1 («sleep 90») через kill_bash.");
+  });
+
   it("makes_no_guess_after_stop_or_an_error", async () => {
     controller = await SessionController.create(manager, "/tmp");
     let asked = 0;

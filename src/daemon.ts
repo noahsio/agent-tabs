@@ -174,8 +174,16 @@ export async function socketFds(pid: number, socket: string): Promise<number> {
   } catch {
     return 0; // no such process, or nothing open
   }
-  const names = new Set([socket, realOf(socket)].map((file) => `n${file}`));
-  return stdout.split("\n").filter((line) => names.has(line)).length;
+  const paths = [socket, realOf(socket)];
+  const names = new Set(paths.map((file) => `n${file}`));
+  // omo binds at `<socket>.bind-<id>/s` and hard-links the path to it, and lsof names the listener and every accepted
+  // client by that bound path (measured on m4, 2026-12-11): without it a live host reads as holding nothing.
+  const boundAt = (line: string): boolean =>
+    paths.some((file) => {
+      const prefix = `n${file}.bind-`;
+      return line.startsWith(prefix) && line.endsWith("/s") && !line.slice(prefix.length, -2).includes("/");
+    });
+  return stdout.split("\n").filter((line) => names.has(line) || boundAt(line)).length;
 }
 
 /** True when `pid` holds a unix socket bound at `socket`. */
@@ -519,6 +527,14 @@ export class DaemonManager extends EventEmitter {
    */
   private async startHost(location: HostLocation): Promise<RpcClient> {
     const fail = (message: string): Error => new Error(redact(message, this.env.secrets));
+    // A host of ours still holding the socket did not answer the handshake: it is alive and busy. Another one could
+    // only lose the bind, after loading a whole second omo on a machine that is short of memory already (on m4,
+    // 2026-12-11, a host deep in swap got six of them in a row). The attempt fails; the reconnect loop asks again.
+    for (const pid of await this.processes.hostPids(location.socket)) {
+      if (await this.processes.listensOn(pid, location.socket)) {
+        throw fail(`хост omo (pid ${pid}) занят и не ответил: жду его, второй не запускаю`);
+      }
+    }
     try {
       this.beforeLaunch();
     } catch (error) {

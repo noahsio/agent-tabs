@@ -623,19 +623,68 @@ export class SessionController extends EventEmitter {
         if (task.taskId !== undefined) await this.cancelTask(task.taskId);
       }
       if (tasks.length > 0) this.note("info", `Отмена фоновых задач запрошена: ${tasks.length}`);
-      if (background.sources.includes("terminal-background-sessions")) {
+      if (background.sources.includes("senpi-codemode")) await this.stopEvalCells();
+      if (background.sources.includes("terminal-background-sessions")) await this.stopShells();
+      if (background.sources.includes("terminal-monitors")) {
         if (this.current.running || this.turnStarting) return;
-        // No interrupt or child detachment: a new turn or remaining children must prevent the unload.
-        this.noteInterrupt("Выгружаю сессию: остановить фоновые команды — подтвердил человек");
-        const result = await this.unloadSession({ force: true });
-        this.note(result.outcome === "unloaded" ? "info" : "warn",
-          result.outcome === "unloaded" ? "Фоновые команды остановлены" : `Не удалось остановить фоновые команды: ${result.reason}`);
+        if (await this.askToStopMonitors()) this.note("info", "Попросил агента остановить фоновые наблюдатели");
       }
-      const unsupported = background.sources.filter((source) => source !== "senpi-task" && source !== "terminal-background-sessions");
+      const known = ["senpi-task", "senpi-codemode", "terminal-monitors", "terminal-background-sessions"];
+      const unsupported = background.sources.filter((source) => !known.includes(source));
       if (unsupported.length > 0) this.note("warn", `Отмена этих фоновых задач через RPC недоступна: ${unsupported.join(", ")}`);
     } catch (error) {
       this.fail(error);
     }
+  }
+
+  /**
+   * Stops one item of the background list by its source: a subagent (`omo.task.cancel`) or an eval cell
+   * (`eval_cells.stop`). A background shell or monitor has no request of its own in OmO, and on macOS its process
+   * (`/bin/bash -c …` under the host) cannot be told from another's: the agent stops one (askToStop); all shells go
+   * with stopShells, all monitors with askToStopMonitors.
+   */
+  async stopBackgroundItem(source: string, id: string): Promise<void> {
+    if (source === "senpi-task") return this.cancelTask(id);
+    if (source === "senpi-codemode") {
+      await this.guarded(() => this.request("eval_cells.stop", { cellId: id }));
+      return;
+    }
+    throw new Error(`Это не остановить по одной: ${source}`);
+  }
+
+  /** The agent is asked, as the person's own message, to stop one background shell or monitor with its kill_bash. */
+  askToStop(source: string, id: string, label: string | undefined): Promise<boolean> {
+    const what = source === "terminal-monitors" ? "фоновый наблюдатель" : "фоновую команду";
+    return this.send(`Останови ${what} ${id}${label !== undefined && label !== "" ? ` («${label}»)` : ""} через kill_bash.`, "auto");
+  }
+
+  /**
+   * The agent is asked to stop every monitor of the session with kill_bash. Unloading the session does not stop them:
+   * OmO respawns its monitors when the session reopens (seen live: «restored 1 - mon_… (respawned)»).
+   */
+  askToStopMonitors(): Promise<boolean> {
+    return this.send("Останови все фоновые наблюдатели этой сессии через kill_bash.", "auto");
+  }
+
+  /**
+   * Every background shell of the session ends: OmO unloads the session and reopens it (seen live: «bash_1 exited»).
+   * Its monitors come back by themselves; askToStopMonitors stops those.
+   */
+  async stopShells(): Promise<void> {
+    if (this.current.running || this.turnStarting) return;
+    // No interrupt or child detachment: a new turn or remaining children must prevent the unload.
+    this.noteInterrupt("Выгружаю сессию: остановить фоновые команды — подтвердил человек");
+    const result = await this.unloadSession({ force: true });
+    this.note(result.outcome === "unloaded" ? "info" : "warn",
+      result.outcome === "unloaded" ? "Фоновые команды остановлены" : `Не удалось остановить фоновые команды: ${result.reason}`);
+  }
+
+  /** Stops every eval cell of the session still queued, running or detached. */
+  private async stopEvalCells(): Promise<void> {
+    const cells = await this.guarded(() => this.request<unknown>("eval_cells.list"));
+    const live = (Array.isArray(cells) ? cells : []).filter((cell): cell is Frame => isObject(cell) && ["queued", "running", "detached"].includes(String(cell["state"])));
+    for (const cell of live) await this.guarded(() => this.request("eval_cells.stop", { cellId: cell["cellId"] })).catch(() => undefined);
+    if (live.length > 0) this.note("info", `Остановлено ячеек кода: ${live.length}`);
   }
 
   /**
@@ -1202,7 +1251,21 @@ export class SessionController extends EventEmitter {
 
   /** Detaches this tab only; the session stays retained in the daemon. */
   async release(): Promise<void> {
-    if (this.released) return;
+    await this.detach("release_attachment");
+  }
+
+  /**
+   * Ends the session in OmO, not just this tab's hold on it: a running turn is aborted, and its background shells,
+   * monitors and kernels end with it. OmO keeps a session another client (a terminal, another window) still holds.
+   * True when OmO reports it closed.
+   */
+  async close(): Promise<boolean> {
+    const data = await this.detach("close_session");
+    return isObject(data) && data["closed"] !== false;
+  }
+
+  private async detach(command: "release_attachment" | "close_session"): Promise<unknown> {
+    if (this.released) return undefined;
     this.released = true;
     clearTimeout(this.deadlineTimer);
     this.modelLadder?.dispose();
@@ -1210,13 +1273,14 @@ export class SessionController extends EventEmitter {
     this.dm.off("connected", this.onConnected);
     this.client.off("frame", this.onFrame);
     await this.reconnecting; // an in-flight re-attach must finish so its fresh hold is released too
-    if (this.handle === "") return;
+    if (this.handle === "") return undefined;
     try {
-      await this.client.request("release_attachment", { sessionId: this.handle });
+      return await this.client.request(command, { sessionId: this.handle });
     } catch {
-      // the connection may already be gone; the daemon retains the session either way
+      return undefined; // the connection may already be gone; the daemon retains the session either way
     }
   }
+
 
   // ---------- internals ----------
 
@@ -1569,20 +1633,35 @@ export class SessionController extends EventEmitter {
   }
 
   /**
-   * After a turn that ended cleanly (no error, no «Стоп», no question open, no background work), a guess at the
-   * person's next message; it is dropped if the person wrote, a turn started or a question came up meanwhile.
+   * After a turn that ended cleanly (no error, no «Стоп», no question open), a guess at the person's next message; it is
+   * dropped if the person wrote, a turn started or a question came up meanwhile. Background work (monitors, tasks) does
+   * not hold it back, as in Claude Code. Each turn end leaves one line in the log saying what came of it.
    */
   private async suggestNext(): Promise<void> {
     const at = this.current;
-    if (this.suggester === undefined || this.stopped || at.error !== undefined || at.dialogs.length > 0 || (at.background?.count ?? 0) > 0) return;
-    const conversation = recentConversation(at.blocks);
-    if (conversation === undefined) return;
+    if (this.suggester === undefined) return;
+    const skipped = this.stopped ? "ход остановлен «Стоп»" : at.error !== undefined ? "ход кончился ошибкой" : at.dialogs.length > 0 ? "открыт вопрос" : undefined;
+    const conversation = skipped === undefined ? recentConversation(at.blocks) : undefined;
+    if (conversation === undefined) {
+      this.log?.(`Подсказка: пропущена — ${skipped ?? "в ленте нет ответа на сообщение"}`);
+      return;
+    }
     const messages = userMessages(at.blocks);
-    const suggestion = await this.suggester(conversation, this.tab.sessionPath).catch(() => undefined);
+    const started = Date.now();
+    let suggestion: string | undefined;
+    try {
+      suggestion = await this.suggester(conversation, this.tab.sessionPath);
+    } catch (error) {
+      this.log?.(`Подсказка: не получена: ${redact(errorText(error), this.dm.secrets)}`);
+      return;
+    }
     const now = this.current;
-    if (suggestion === undefined || this.released || now.running || now.dialogs.length > 0 || userMessages(now.blocks) !== messages) return;
+    const stale = this.released || now.running || now.dialogs.length > 0 || userMessages(now.blocks) !== messages;
+    this.log?.(`Подсказка за ${Date.now() - started} мс: ${suggestion === undefined ? "нет (модель промолчала или выключено)" : stale ? "опоздала, разговор ушёл дальше" : `«${suggestion}»`}`);
+    if (suggestion === undefined || stale) return;
     this.commit({ ...now, suggestion: inPersonsCase(suggestion, now.blocks) });
   }
+
 
   private sync(): void {
     if (this.current.title !== undefined) this.tab.title = this.current.title;
