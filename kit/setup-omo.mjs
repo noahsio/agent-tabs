@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveEnv } from "./lib/envs.mjs";
 import { writeIfChanged } from "./lib/files.mjs";
+import { referencedKeyFile, setOpusCompactionDefault } from "./lib/gateway-models.mjs";
 import { setJsoncPath } from "./lib/jsonc.mjs";
 import { lspDaemonDir } from "./sandbox/profile.mjs";
 import { guardFilesDir, installGuardFiles, skillsExtensionLoader } from "./guard/install.mjs";
@@ -143,9 +144,11 @@ function main() {
   // Parse and validate every input first: a bad file aborts before anything is written, cloned or copied.
   const mcpFile = path.join(envInfo.agentDir, "mcp.json");
   const settingsFile = path.join(envInfo.agentDir, "settings.json");
+  const modelsFile = path.join(envInfo.agentDir, "models.json");
   const hooksFile = path.join(envInfo.agentDir, "hooks.json");
   const stateFile = path.join(envInfo.agentDir, "hooks-state.json");
   const settings = loadConfig(settingsFile, validateSettings);
+  const models = loadConfig(modelsFile);
   // checked here so a bad one aborts before anything is written; setCodegraph re-reads them
   loadConfig(mcpFile, validateMcp);
   loadConfig(hooksFile, validateHooks);
@@ -163,12 +166,30 @@ function main() {
   write(path.join(envInfo.agentDir, "extensions/coordinate.ts"),
     `export { default } from ${JSON.stringify(path.join(guardDir, "coordinate-extension.mjs"))};\n`);
   write(path.join(envInfo.agentDir, "extensions/agent-tabs-skills.ts"), skillsExtensionLoader(guardDir, envInfo.claudeDir));
+  // Replace the standalone extension at its discovery path. Backups do not have a .ts suffix.
+  write(path.join(envInfo.agentDir, "extensions/context-diet.ts"),
+    `export { default } from ${JSON.stringify(path.join(guardDir, "context-diet.mjs"))};\n`);
 
   // settings.json
   const skills = CURATED_SKILLS.map((name) => path.join(envInfo.claudeDir, "skills", name)).filter((dir) => fs.existsSync(dir));
   // the fork as a `packages` entry (a legacy skills-dir connection becomes it); the same clone is the Claude plugin's marketplace
-  const nextSettings = { ...settings, skills: mergeUnique(settings.skills, skills) };
+  const nextSettings = {
+    ...settings,
+    skills: mergeUnique(settings.skills, skills),
+    engineTurns: { maxPerUserInput: 50, ...settings.engineTurns },
+    promptCache: { goalBackstopMaxSeconds: 3300, ...settings.promptCache },
+  };
   write(settingsFile, asJson(superpowers ? withSuperpowers(nextSettings, superpowers, true, envInfo) : nextSettings));
+
+  // models.json: same managed gateway criteria as knownGateways.
+  const keysDir = path.join(envInfo.agentDir, "keys");
+  let modelsChanged = false;
+  for (const provider of Object.values(models.providers ?? {})) {
+    if (provider?.api === "anthropic-messages" && typeof provider.baseUrl === "string" && referencedKeyFile(keysDir, provider) !== undefined) {
+      if (setOpusCompactionDefault(provider)) modelsChanged = true;
+    }
+  }
+  if (modelsChanged) write(modelsFile, asJson(models));
 
   // mcp.json + hooks.json + hooks-state.json
   if (codegraph) {

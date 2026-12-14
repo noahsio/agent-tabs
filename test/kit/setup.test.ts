@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -50,6 +51,8 @@ const defaultClone = (home: string): string => path.join(home, ".local/share/age
 const agentDirOf = (home: string, env = "system") =>
   env === "second" ? path.join(home, ".omo-second/agent") : path.join(home, ".omo/agent");
 
+const spendDefaults = { engineTurns: { maxPerUserInput: 50 }, promptCache: { goalBackstopMaxSeconds: 3300 } };
+
 describe("setup-omo", () => {
   it("installs a discoverable coordinate tool without enabling protection or replacing other extensions", async () => {
     const home = path.join(makeTmp(), "home");
@@ -75,7 +78,7 @@ describe("setup-omo", () => {
     fs.symlinkSync(process.execPath, path.join(bin, "node"));
     const result = runSetup(["--home", home], { HOME: home, PATH: bin });
     expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(fs.readFileSync(path.join(home, ".omo/agent/settings.json"), "utf8"))).toEqual({ skills: [] });
+    expect(JSON.parse(fs.readFileSync(path.join(home, ".omo/agent/settings.json"), "utf8"))).toEqual({ skills: [], ...spendDefaults });
     expect(fs.existsSync(defaultClone(home))).toBe(false);
     expect(fs.existsSync(path.join(home, ".omo/agent/mcp.json"))).toBe(false);
     expect(fs.existsSync(path.join(home, ".omo/agent/hooks.json"))).toBe(false);
@@ -93,12 +96,98 @@ describe("setup-omo", () => {
     const fx = fixture();
     const dir = agentDirOf(fx.home);
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ packages: ["/my/package"], skills: ["/my/skill"] }));
+    const existing = { packages: ["/my/package"], skills: ["/my/skill"], engineTurns: { maxPerUserInput: 0, extra: true }, promptCache: { goalBackstopMaxSeconds: 120 } };
+    fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify(existing));
     const result = runSetup(["--home", fx.home], { ...fx.env, OMO_KIT_SUPERPOWERS_URL: "/missing/repository" });
     expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8"))).toEqual({ packages: ["/my/package"], skills: ["/my/skill"] });
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8"))).toEqual(existing);
     expect(fs.existsSync(defaultClone(fx.home))).toBe(false);
     expect(result.stdout).toContain("CodeGraph: подключён");
+  });
+
+  it("adds the Opus override only to managed Anthropic gateways and preserves existing overrides", () => {
+    const root = makeTmp();
+    const home = path.join(root, "a home with 'quotes'");
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(bin);
+    fs.symlinkSync(process.execPath, path.join(bin, "node"));
+    const env = { HOME: home, PATH: bin };
+    const agentDir = agentDirOf(home);
+    const modelsFile = path.join(agentDir, "models.json");
+    fs.mkdirSync(agentDir, { recursive: true });
+    const opus = "claude-opus-5-5";
+    const keyFile = path.join(agentDir, "keys/custom.key").replace(/'/g, "'\\''");
+    const managed = { api: "anthropic-messages", baseUrl: "https://example.test", apiKey: `!cat '${keyFile}'`, models: [{ id: opus, contextWindow: 1_000_000 }] };
+    const custom = { [opus]: { contextWindow: 256_000, maxTokens: 32_000 }, other: { reasoning: false } };
+    const providers = {
+      "custom-anthropic": { ...managed, modelOverrides: { [opus]: { maxTokens: 64_000 } } },
+      "second-managed": managed,
+      "user-override": { ...managed, modelOverrides: custom },
+      unmanaged: { ...managed, apiKey: "EXAMPLE_API_KEY" },
+      "other-api": { ...managed, api: "openai-responses" },
+      "no-base-url": { ...managed, baseUrl: null },
+    };
+    fs.writeFileSync(modelsFile, JSON.stringify({ providers, extra: true }));
+    const result = runSetup(["--env", "system", "--home", home], env);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(fs.readFileSync(modelsFile, "utf8"))).toEqual({
+      providers: {
+        ...providers,
+        "custom-anthropic": { ...managed, modelOverrides: { [opus]: { maxTokens: 64_000, contextWindow: 428_000 } } },
+        "second-managed": { ...managed, modelOverrides: { [opus]: { contextWindow: 428_000 } } },
+      },
+      extra: true,
+    });
+    const before = snapshot(home);
+    expect(runSetup(["--env", "system", "--home", home], env).status).toBe(0);
+    expect(snapshot(home)).toEqual(before);
+  });
+
+  it("replaces the local context-diet extension with one loader that caps Claude eval and bash output", async () => {
+    const root = makeTmp();
+    const home = path.join(root, "home");
+    const extensions = path.join(agentDirOf(home), "extensions");
+    const entry = path.join(extensions, "context-diet.ts");
+    fs.mkdirSync(extensions, { recursive: true });
+    fs.writeFileSync(entry, "// Local context-diet extension\n");
+    const result = runSetup(["--env", "system", "--home", home], { HOME: home });
+    expect(result.status, result.stderr).toBe(0);
+    expect(fs.readdirSync(extensions).filter((name) => name.endsWith(".ts")).sort()).toEqual(["agent-tabs-skills.ts", "context-diet.ts", "coordinate.ts"]);
+    expect(fs.readFileSync(entry, "utf8")).toMatch(/^export \{ default \} from ".*\/context-diet\.mjs";/);
+
+    type Block = { type: string; text?: string };
+    type Event = { toolName: string; toolCallId: string; content: Block[] };
+    type Handler = (event: Event, ctx: { model: { api: string } }) => { content: Block[] } | undefined;
+    const { default: install } = await import(pathToFileURL(entry).href);
+    const handlers: Record<string, Handler> = {};
+    install({ on: (name: string, handler: Handler): void => { handlers[name] = handler; } });
+    const handler = handlers["tool_result"]!;
+    const claude = { model: { api: "anthropic-messages" } };
+    const head = "h".repeat(8_000);
+    const tail = "t".repeat(3_000);
+    const middle = "m".repeat(1_001);
+    const image = { type: "image", data: "test-image" };
+    const callId = `../${path.basename(root)}`;
+    const spill = path.join(os.tmpdir(), "omo-context-diet", `___${path.basename(root)}.txt`);
+    const event = { toolName: "eval", toolCallId: callId, content: [{ type: "text", text: head }, image, { type: "text", text: middle + tail }] };
+    try {
+      expect(handler(event, { model: { api: "openai-responses" } })).toBeUndefined();
+      expect(handler({ ...event, toolName: "read" }, claude)).toBeUndefined();
+      expect(handler({ ...event, content: [{ type: "text", text: "x".repeat(12_000) }] }, claude)).toBeUndefined();
+      expect(fs.existsSync(spill)).toBe(false);
+      for (const toolName of ["eval", "bash"]) {
+        const capped = handler({ ...event, toolName }, claude);
+        expect(capped?.content).toEqual([{ type: "text", text: expect.stringContaining(`1002 characters cut`) }, image]);
+        const text = capped?.content[0]?.text ?? "";
+        expect(text.slice(0, 8_000)).toBe(head);
+        expect(text).toContain(spill);
+        expect(text.slice(-3_000)).toBe(tail);
+        expect(fs.readFileSync(spill, "utf8")).toBe(`${head}\n${middle}${tail}`);
+        fs.unlinkSync(spill);
+      }
+    } finally {
+      fs.rmSync(spill, { force: true });
+    }
   });
 
   it("setup_is_idempotent", () => {
@@ -137,7 +226,7 @@ describe("setup-omo", () => {
       expect(result.status, result.stderr).toBe(0);
       const dir = defaultClone(fx.home);
       expect(fs.existsSync(path.join(dir, "skills/README.md"))).toBe(true);
-      expect(settingsOf(fx.home, "second")).toEqual({ skills: [], packages: [dir] });
+      expect(settingsOf(fx.home, "second")).toEqual({ skills: [], packages: [dir], ...spendDefaults });
       const claudeDir = path.join(fx.home, ".omo-second/claude");
       expect(result.stdout).toContain(`CLAUDE_CONFIG_DIR='${claudeDir}' claude plugin marketplace add '${dir}'`);
       expect(result.stdout).toContain(`CLAUDE_CONFIG_DIR='${claudeDir}' claude plugin install superpowers@yasherisa-superpowers`);
@@ -169,7 +258,7 @@ describe("setup-omo", () => {
       fs.mkdirSync(agentDirOf(fx.home), { recursive: true });
       fs.writeFileSync(path.join(agentDirOf(fx.home), "settings.json"), JSON.stringify({ skills: [path.join(legacy, "skills"), "/mine"], extensions: [path.join(legacy, ".pi/extensions/superpowers.ts")], packages: ["/other-pkg"] }));
       expect(runSetup(["--superpowers", "--env", "system", "--home", fx.home], fx.env).status).toBe(0);
-      expect(settingsOf(fx.home)).toEqual({ skills: ["/mine"], packages: ["/other-pkg", legacy] });
+      expect(settingsOf(fx.home)).toEqual({ skills: ["/mine"], packages: ["/other-pkg", legacy], ...spendDefaults });
       expect(fs.existsSync(defaultClone(fx.home))).toBe(false);
     });
 
@@ -442,6 +531,7 @@ describe("setup-omo", () => {
     it.each([
       ["mcp.json", "{ not json"],
       ["settings.json", '{"skills": "oops"}'],
+      ["models.json", "{ not json"],
       ["hooks.json", '{"hooks": {"SessionStart": {}}}'],
       ["hooks-state.json", "[]"],
     ])("aborts without changes when %s is invalid", (name, content) => {

@@ -1,5 +1,11 @@
 // Types of the kit library functions the extension imports; esbuild bundles the .mjs files themselves.
 
+declare module "*/kit/lib/gateway-models.mjs" {
+  export const CAT_PREFIX: string;
+  export function referencedKeyFile(keysDir: string, provider: Record<string, unknown> | undefined): string | undefined;
+  export function setOpusCompactionDefault(provider: Record<string, unknown>): boolean;
+}
+
 declare module "*/kit/lib/files.mjs" {
   export type WriteOutcome = "unchanged" | "created" | "updated";
   export function writeIfChanged(file: string, content: string, options?: { mode?: number; dryRun?: boolean; now?: Date; backup?: "timestamped" | "rolling" }): WriteOutcome;

@@ -17,6 +17,7 @@ import {
   pickProbeModel,
   probe,
   readGateways,
+  refreshGateway,
   refreshStale,
   removeGateway,
   saveGateway,
@@ -422,6 +423,34 @@ describe("saveGateway", () => {
     expect(fs.readdirSync(paths.keysDir)).toEqual(["gw-oai.key"]);
     expect(fs.readFileSync(`${paths.keysDir}/gw-oai.key`, "utf8")).toBe(`${KEY}-2`);
     expect(models().providers["gw-oai"]?.authHeader).toBe(true);
+    expect(models().providers["gw-oai"]?.modelOverrides).toBeUndefined();
+  });
+
+  it("adds the Opus override when saving an Anthropic gateway without changing its catalog entry", async () => {
+    const opus = "claude-opus-5-5";
+    served = [{ id: opus, contextWindow: 1_000_000 }];
+    await saveGateway(paths, anthropic(), KEY, fetch);
+    expect(models().providers["gw-test"]?.modelOverrides).toEqual({ [opus]: { contextWindow: 428_000 } });
+    expect(models().providers["gw-test"]?.models[0]?.contextWindow).toBe(1_000_000);
+  });
+
+  it("fills the Opus override on refresh and keeps a subsequently chosen context window", async () => {
+    const opus = "claude-opus-5-5";
+    await saveGateway(paths, anthropic(), KEY, fetch);
+    const config = models();
+    const provider = config.providers["gw-test"]!;
+    provider.modelOverrides = { [opus]: { maxTokens: 64_000 } };
+    fs.writeFileSync(paths.modelsJson, JSON.stringify(config));
+    served = [{ id: opus, contextWindow: 1_000_000 }];
+    const now = new Date("2026-12-14T00:00:00Z");
+    expect(await refreshGateway(paths, "gw-test", now, { probe: false }, fetch)).toBeUndefined();
+    expect(models().providers["gw-test"]?.modelOverrides).toEqual({ [opus]: { maxTokens: 64_000, contextWindow: 428_000 } });
+
+    provider.modelOverrides = { [opus]: { maxTokens: 64_000, contextWindow: 256_000 } };
+    fs.writeFileSync(paths.modelsJson, JSON.stringify(config));
+    await saveGateway(paths, anthropic(), undefined, fetch);
+    expect(await refreshGateway(paths, "gw-test", now, { probe: false }, fetch)).toBeUndefined();
+    expect(models().providers["gw-test"]?.modelOverrides).toEqual(provider.modelOverrides);
   });
 
   it("a_failing_probe_saves_nothing", async () => {

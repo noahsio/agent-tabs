@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { CAT_PREFIX, referencedKeyFile, setOpusCompactionDefault } from "../../kit/lib/gateway-models.mjs";
 import { redact } from "../env";
 import { writeOmoFile } from "./files";
 import type { EnvPaths } from "./paths";
@@ -47,7 +48,6 @@ const STALE_AFTER_MS = 24 * 3_600_000;
 const MAX_PAGES = 50;
 const ANTHROPIC_VERSION = "2023-06-01";
 const PROBE_PROMPT = "hi";
-const CAT_PREFIX = "!cat ";
 const PROBE_HINTS: readonly string[] = ["haiku", "mini", "flash"];
 const TITLE_SYSTEM =
   "Name the topic of a conversation that starts with the user's message given inside <message> tags. " +
@@ -443,15 +443,6 @@ function writeCache(paths: EnvPaths, cache: Record<string, CacheEntry>): void {
   writeOmoFile(paths.modelsCache, `${JSON.stringify(cache, null, 2)}\n`, { backup: "rolling" });
 }
 
-/** The file a provider's `apiKey` points at, when it is one of ours (`!cat <keysDir>/…`). */
-function referencedKeyFile(paths: EnvPaths, provider: Provider | undefined): string | undefined {
-  const apiKey = provider?.["apiKey"];
-  if (typeof apiKey !== "string" || !apiKey.startsWith(CAT_PREFIX)) return undefined;
-  const argument = apiKey.slice(CAT_PREFIX.length);
-  const file = argument.startsWith("'") && argument.endsWith("'") && argument.length >= 2 ? argument.slice(1, -1).replace(/'\\''/g, "'") : argument;
-  return path.dirname(file) === paths.keysDir ? file : undefined;
-}
-
 function isProtocol(value: unknown): value is GatewayProtocol {
   return value === "anthropic-messages" || value === "openai-responses" || value === "openai-completions";
 }
@@ -503,8 +494,10 @@ function applyProvider(paths: EnvPaths, spec: GatewaySpec, apiKey: string, serve
   const file = readModelsFile(paths);
   const providers = { ...(file.providers ?? {}) };
   const provider: Provider = { ...(providers[spec.id] ?? {}), baseUrl: spec.baseUrl, api: spec.protocol, apiKey, models: mergeModels(providers[spec.id], served) };
-  if (spec.protocol === "anthropic-messages") delete provider["authHeader"];
-  else provider["authHeader"] = true;
+  if (spec.protocol === "anthropic-messages") {
+    delete provider["authHeader"];
+    setOpusCompactionDefault(provider);
+  } else provider["authHeader"] = true;
   providers[spec.id] = provider;
   writeModelsFile(paths, { ...file, providers });
 }
@@ -516,7 +509,7 @@ function applyProvider(paths: EnvPaths, spec: GatewaySpec, apiKey: string, serve
 export async function saveGateway(paths: EnvPaths, spec: GatewaySpec, key: string | undefined, fetchFn: FetchFn = fetch): Promise<GatewayStatus> {
   checkId(spec.id);
   const existing = readModelsFile(paths).providers?.[spec.id];
-  const file = key === undefined ? (referencedKeyFile(paths, existing) ?? keyPath(paths, spec.id)) : keyPath(paths, spec.id);
+  const file = key === undefined ? (referencedKeyFile(paths.keysDir, existing) ?? keyPath(paths, spec.id)) : keyPath(paths, spec.id);
   const effective = key ?? readKey(file);
   if (effective === undefined) throw new GatewayError("unauthorized", `Для шлюза «${spec.name}» не задан ключ`);
   const served = await fetchModels(spec, effective, fetchFn);
@@ -536,7 +529,7 @@ function knownGateways(paths: EnvPaths): Known[] {
   const cache = readCache(paths);
   const result: Known[] = [];
   for (const [id, provider] of Object.entries(providers)) {
-    const keyFile = referencedKeyFile(paths, provider);
+    const keyFile = referencedKeyFile(paths.keysDir, provider);
     const api = provider["api"];
     const baseUrl = provider["baseUrl"];
     if (keyFile === undefined || !isProtocol(api) || typeof baseUrl !== "string") continue;
@@ -611,7 +604,7 @@ export function removeGateway(paths: EnvPaths, id: string): void {
   const providers = { ...(file.providers ?? {}) };
   const removed = providers[id];
   if (removed === undefined) return;
-  const keyFile = referencedKeyFile(paths, removed);
+  const keyFile = referencedKeyFile(paths.keysDir, removed);
   delete providers[id];
   writeModelsFile(paths, { ...file, providers });
   const cache = readCache(paths);
@@ -619,7 +612,7 @@ export function removeGateway(paths: EnvPaths, id: string): void {
     delete cache[id];
     writeCache(paths, cache);
   }
-  const stillUsed = Object.values(providers).some((provider) => referencedKeyFile(paths, provider) === keyFile);
+  const stillUsed = Object.values(providers).some((provider) => referencedKeyFile(paths.keysDir, provider) === keyFile);
   if (keyFile !== undefined && !stillUsed) fs.rmSync(keyFile, { force: true });
 }
 
