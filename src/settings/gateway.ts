@@ -1,13 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { CAT_PREFIX, referencedKeyFile, setOpusCompactionDefault } from "../../kit/lib/gateway-models.mjs";
+import { CAT_PREFIX, isGatewayProtocol, referencedKeyFile, setCompactionDefaults, type GatewayProtocol } from "../../kit/lib/gateway-models.mjs";
 import { redact } from "../env";
 import { writeOmoFile } from "./files";
 import type { EnvPaths } from "./paths";
 import { KNOWN_LEVELS } from "./protocol";
 
-/** OmO's `api` values. */
-export type GatewayProtocol = "anthropic-messages" | "openai-responses" | "openai-completions";
+export type { GatewayProtocol };
 export type GatewaySpec = { id: string; name: string; protocol: GatewayProtocol; baseUrl: string };
 
 /** Per-million-token rates, as OmO's catalog names them. */
@@ -443,10 +442,6 @@ function writeCache(paths: EnvPaths, cache: Record<string, CacheEntry>): void {
   writeOmoFile(paths.modelsCache, `${JSON.stringify(cache, null, 2)}\n`, { backup: "rolling" });
 }
 
-function isProtocol(value: unknown): value is GatewayProtocol {
-  return value === "anthropic-messages" || value === "openai-responses" || value === "openai-completions";
-}
-
 function readKey(file: string | undefined): string | undefined {
   if (file === undefined) return undefined;
   try {
@@ -494,10 +489,9 @@ function applyProvider(paths: EnvPaths, spec: GatewaySpec, apiKey: string, serve
   const file = readModelsFile(paths);
   const providers = { ...(file.providers ?? {}) };
   const provider: Provider = { ...(providers[spec.id] ?? {}), baseUrl: spec.baseUrl, api: spec.protocol, apiKey, models: mergeModels(providers[spec.id], served) };
-  if (spec.protocol === "anthropic-messages") {
-    delete provider["authHeader"];
-    setOpusCompactionDefault(provider);
-  } else provider["authHeader"] = true;
+  if (spec.protocol === "anthropic-messages") delete provider["authHeader"];
+  else provider["authHeader"] = true;
+  setCompactionDefaults(provider);
   providers[spec.id] = provider;
   writeModelsFile(paths, { ...file, providers });
 }
@@ -532,7 +526,7 @@ function knownGateways(paths: EnvPaths): Known[] {
     const keyFile = referencedKeyFile(paths.keysDir, provider);
     const api = provider["api"];
     const baseUrl = provider["baseUrl"];
-    if (keyFile === undefined || !isProtocol(api) || typeof baseUrl !== "string") continue;
+    if (keyFile === undefined || !isGatewayProtocol(api) || typeof baseUrl !== "string") continue;
     const cached = cache[id] ?? {};
     result.push({ spec: { id, name: cached.name ?? id, protocol: api, baseUrl }, provider, cached, keyFile });
   }

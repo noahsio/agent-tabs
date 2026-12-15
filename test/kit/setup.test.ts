@@ -105,7 +105,7 @@ describe("setup-omo", () => {
     expect(result.stdout).toContain("CodeGraph: подключён");
   });
 
-  it("adds the Opus override only to managed Anthropic gateways and preserves existing overrides", () => {
+  it("caps only large catalog windows on managed gateways and preserves existing overrides", () => {
     const root = makeTmp();
     const home = path.join(root, "a home with 'quotes'");
     const bin = path.join(root, "bin");
@@ -118,14 +118,26 @@ describe("setup-omo", () => {
     const opus = "claude-opus-5-5";
     const keyFile = path.join(agentDir, "keys/custom.key").replace(/'/g, "'\\''");
     const managed = { api: "anthropic-messages", baseUrl: "https://example.test", apiKey: `!cat '${keyFile}'`, models: [{ id: opus, contextWindow: 1_000_000 }] };
+    const openai = {
+      ...managed,
+      api: "openai-responses",
+      models: [
+        { id: "gpt-6", contextWindow: 872_000 },
+        { id: "at-limit", contextWindow: 428_000 },
+        { id: "below-limit", contextWindow: 256_000 },
+        { id: "unknown-window" },
+      ],
+    };
     const custom = { [opus]: { contextWindow: 256_000, maxTokens: 32_000 }, other: { reasoning: false } };
     const providers = {
       "custom-anthropic": { ...managed, modelOverrides: { [opus]: { maxTokens: 64_000 } } },
-      "second-managed": managed,
+      "legacy-override": { ...managed, modelOverrides: { [opus]: { contextWindow: 428_000 } } },
       "user-override": { ...managed, modelOverrides: custom },
-      unmanaged: { ...managed, apiKey: "EXAMPLE_API_KEY" },
-      "other-api": { ...managed, api: "openai-responses" },
+      unmanaged: { ...openai, apiKey: "EXAMPLE_API_KEY" },
+      "other-api": { ...managed, api: "unknown-api" },
       "no-base-url": { ...managed, baseUrl: null },
+      responses: openai,
+      completions: { ...openai, api: "openai-completions" },
     };
     fs.writeFileSync(modelsFile, JSON.stringify({ providers, extra: true }));
     const result = runSetup(["--env", "system", "--home", home], env);
@@ -134,7 +146,8 @@ describe("setup-omo", () => {
       providers: {
         ...providers,
         "custom-anthropic": { ...managed, modelOverrides: { [opus]: { maxTokens: 64_000, contextWindow: 428_000 } } },
-        "second-managed": { ...managed, modelOverrides: { [opus]: { contextWindow: 428_000 } } },
+        responses: { ...openai, modelOverrides: { "gpt-6": { contextWindow: 428_000 } } },
+        completions: { ...providers.completions, modelOverrides: { "gpt-6": { contextWindow: 428_000 } } },
       },
       extra: true,
     });

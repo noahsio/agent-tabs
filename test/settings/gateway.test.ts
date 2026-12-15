@@ -434,23 +434,41 @@ describe("saveGateway", () => {
     expect(models().providers["gw-test"]?.models[0]?.contextWindow).toBe(1_000_000);
   });
 
-  it("fills the Opus override on refresh and keeps a subsequently chosen context window", async () => {
-    const opus = "claude-opus-5-5";
-    await saveGateway(paths, anthropic(), KEY, fetch);
-    const config = models();
-    const provider = config.providers["gw-test"]!;
-    provider.modelOverrides = { [opus]: { maxTokens: 64_000 } };
-    fs.writeFileSync(paths.modelsJson, JSON.stringify(config));
-    served = [{ id: opus, contextWindow: 1_000_000 }];
-    const now = new Date("2026-12-14T00:00:00Z");
-    expect(await refreshGateway(paths, "gw-test", now, { probe: false }, fetch)).toBeUndefined();
-    expect(models().providers["gw-test"]?.modelOverrides).toEqual({ [opus]: { maxTokens: 64_000, contextWindow: 428_000 } });
+  it("adds overrides when saving OpenAI catalog windows above the limit", async () => {
+    served = [
+      { id: "gpt-6", context_window: 872_000 },
+      { id: "large-model", context_window: 500_000 },
+      { id: "at-limit", context_window: 428_000 },
+      { id: "below-limit", context_window: 256_000 },
+      { id: "unknown-window" },
+    ];
+    await saveGateway(paths, openai("openai-responses"), KEY, fetch);
 
-    provider.modelOverrides = { [opus]: { maxTokens: 64_000, contextWindow: 256_000 } };
+    const provider = models().providers["gw-oai"];
+    expect(provider?.modelOverrides).toEqual({
+      "gpt-6": { contextWindow: 428_000 },
+      "large-model": { contextWindow: 428_000 },
+    });
+    expect(provider?.models.map((model) => model.contextWindow)).toEqual([872_000, 500_000, 428_000, 256_000, undefined]);
+  });
+
+  it("fills missing overrides from the merged catalog on refresh and preserves chosen windows", async () => {
+    await saveGateway(paths, openai("openai-responses"), KEY, fetch);
+    const config = models();
+    const provider = config.providers["gw-oai"];
+    if (provider === undefined) throw new Error("Missing saved gateway");
+    provider.models = [{ id: "retained-window", contextWindow: 800_000 }];
+    provider.modelOverrides = { "gpt-6": { contextWindow: 256_000 }, "retained-window": { maxTokens: 64_000 } };
     fs.writeFileSync(paths.modelsJson, JSON.stringify(config));
-    await saveGateway(paths, anthropic(), undefined, fetch);
-    expect(await refreshGateway(paths, "gw-test", now, { probe: false }, fetch)).toBeUndefined();
-    expect(models().providers["gw-test"]?.modelOverrides).toEqual(provider.modelOverrides);
+    served = [{ id: "gpt-6", context_window: 872_000 }, { id: "retained-window" }, { id: "new-model", context_window: 600_000 }];
+    const now = new Date("2026-12-14T00:00:00Z");
+
+    expect(await refreshGateway(paths, "gw-oai", now, { probe: false }, fetch)).toBeUndefined();
+    expect(models().providers["gw-oai"]?.modelOverrides).toEqual({
+      "gpt-6": { contextWindow: 256_000 },
+      "retained-window": { maxTokens: 64_000, contextWindow: 428_000 },
+      "new-model": { contextWindow: 428_000 },
+    });
   });
 
   it("a_failing_probe_saves_nothing", async () => {

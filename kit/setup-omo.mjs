@@ -9,7 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveEnv } from "./lib/envs.mjs";
 import { writeIfChanged } from "./lib/files.mjs";
-import { referencedKeyFile, setOpusCompactionDefault } from "./lib/gateway-models.mjs";
+import { isGatewayProtocol, referencedKeyFile, setCompactionDefaults } from "./lib/gateway-models.mjs";
 import { setJsoncPath } from "./lib/jsonc.mjs";
 import { lspDaemonDir } from "./sandbox/profile.mjs";
 import { guardFilesDir, installGuardFiles, skillsExtensionLoader } from "./guard/install.mjs";
@@ -185,8 +185,8 @@ function main() {
   const keysDir = path.join(envInfo.agentDir, "keys");
   let modelsChanged = false;
   for (const provider of Object.values(models.providers ?? {})) {
-    if (provider?.api === "anthropic-messages" && typeof provider.baseUrl === "string" && referencedKeyFile(keysDir, provider) !== undefined) {
-      if (setOpusCompactionDefault(provider)) modelsChanged = true;
+    if (isGatewayProtocol(provider?.api) && typeof provider.baseUrl === "string" && referencedKeyFile(keysDir, provider) !== undefined) {
+      if (setCompactionDefaults(provider)) modelsChanged = true;
     }
   }
   if (modelsChanged) write(modelsFile, asJson(models));

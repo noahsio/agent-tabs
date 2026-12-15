@@ -2,6 +2,10 @@ import path from "node:path";
 
 export const CAT_PREFIX = "!cat ";
 
+export function isGatewayProtocol(value) {
+  return value === "anthropic-messages" || value === "openai-responses" || value === "openai-completions";
+}
+
 /** The file a provider's `apiKey` points at, when it is one of ours (`!cat <keysDir>/…`). */
 export function referencedKeyFile(keysDir, provider) {
   const apiKey = provider?.apiKey;
@@ -11,15 +15,20 @@ export function referencedKeyFile(keysDir, provider) {
   return path.dirname(file) === keysDir ? file : undefined;
 }
 
-// OmO compacts at 0.7 x 428000, about 300k tokens, for windows in this range.
-const OPUS_COMPACTION = { id: "claude-opus-5-5", contextWindow: 428_000 };
+// OmO compacts at about (contextWindow - 16k) x 0.7, so this ceiling keeps compaction near 290k tokens.
+const COMPACTION_CONTEXT_WINDOW = 428_000;
 
-/** Add a default without changing a user's override or the gateway's catalog. */
-export function setOpusCompactionDefault(provider) {
-  const { id, contextWindow } = OPUS_COMPACTION;
+/** Add defaults without changing the user's overrides or the gateway's catalog. */
+export function setCompactionDefaults(provider) {
+  if (!Array.isArray(provider.models)) return false;
   const overrides = provider.modelOverrides ?? {};
-  const opus = overrides[id] ?? {};
-  if (Object.hasOwn(opus, "contextWindow")) return false;
-  provider.modelOverrides = { ...overrides, [id]: { ...opus, contextWindow } };
+  const defaults = [];
+  for (const model of provider.models) {
+    if (typeof model?.id !== "string" || typeof model.contextWindow !== "number" || model.contextWindow <= COMPACTION_CONTEXT_WINDOW) continue;
+    const override = overrides[model.id] ?? {};
+    if (!Object.hasOwn(override, "contextWindow")) defaults.push([model.id, { ...override, contextWindow: COMPACTION_CONTEXT_WINDOW }]);
+  }
+  if (defaults.length === 0) return false;
+  provider.modelOverrides = { ...overrides, ...Object.fromEntries(defaults) };
   return true;
 }

@@ -28,10 +28,9 @@ describe("no hard-coded model lists", () => {
     // src/settings/ladderDefault.ts: the frozen spec's default model ladder — not a catalogue a picker offers, but the
     // first value of one editable per-environment preference (<agentDir>/agent-tabs/ladder.json), whose rungs the walk
     // skips when the environment does not serve them. A stale id there costs a skipped step, never a wrong picker.
-    // kit/lib/gateway-models.mjs: a default compaction override for one model; it never adds to the fetched catalog.
     expect(
       filesMatching(["src", "webview", "kit"], MODEL_ID, {
-        exclude: ["webview/dev", "kit/verify-omo-live.mjs", "src/settings/ladderDefault.ts", "kit/lib/gateway-models.mjs"],
+        exclude: ["webview/dev", "kit/verify-omo-live.mjs", "src/settings/ladderDefault.ts"],
       }),
     ).toEqual([]);
   });

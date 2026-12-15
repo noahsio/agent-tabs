@@ -1,9 +1,12 @@
 // Types of the kit library functions the extension imports; esbuild bundles the .mjs files themselves.
 
 declare module "*/kit/lib/gateway-models.mjs" {
+  /** OmO's `api` values. */
+  export type GatewayProtocol = "anthropic-messages" | "openai-responses" | "openai-completions";
   export const CAT_PREFIX: string;
+  export function isGatewayProtocol(value: unknown): value is GatewayProtocol;
   export function referencedKeyFile(keysDir: string, provider: Record<string, unknown> | undefined): string | undefined;
-  export function setOpusCompactionDefault(provider: Record<string, unknown>): boolean;
+  export function setCompactionDefaults(provider: Record<string, unknown>): boolean;
 }
 
 declare module "*/kit/lib/files.mjs" {
