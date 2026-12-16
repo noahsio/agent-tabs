@@ -292,6 +292,22 @@ describe("SessionController", () => {
     await settle(() => controller?.state.title === "new");
   });
 
+  it.each([
+    { report: "false", snapshot: { isCompacting: false }, expected: false },
+    { report: "absent", snapshot: {}, expected: false },
+    { report: "true", snapshot: { isCompacting: true }, expected: true },
+  ])("uses the host's compaction state on reattach (isCompacting: $report)", async ({ snapshot, expected }) => {
+    controller = await SessionController.attach(manager, SESSION_FILE);
+    daemon.push(frame({ type: "entry_appended", entry: { id: "cur1", type: "custom", customType: "x" } }));
+    daemon.push(frame({ type: "compaction_start" }));
+    await settle(() => controller?.state.cursor === "cur1" && controller.state.compacting === true);
+    daemon.on("open_session", () => ({ data: openData("rpc-7", { lifecycle: { state: "waiting_human" }, ...snapshot }) }));
+
+    await controller.reattach();
+
+    expect(controller.state.compacting).toBe(expected);
+  });
+
   it("unknown_cursor_after_reconnect_reloads_everything", async () => {
     controller = await SessionController.create(manager, "/tmp");
     daemon.push(frame({ type: "entry_appended", entry: { id: "gone", type: "custom", customType: "x" } }));

@@ -1493,7 +1493,7 @@ export class SessionController extends EventEmitter {
     if (typeof sessionState["sessionName"] === "string") next = { ...next, title: sessionState["sessionName"] };
     next = withContextUsage(next, sessionState["contextUsage"]);
     if (typeof sessionState["autoCompactionEnabled"] === "boolean") next = { ...next, autoCompaction: sessionState["autoCompactionEnabled"] };
-    if (sessionState["isCompacting"] === true) next = { ...next, compacting: true };
+    next = { ...next, compacting: sessionState["isCompacting"] === true };
     const pending = (key: string): unknown[] => (Array.isArray(sessionState[key]) ? sessionState[key] : []);
     for (const dialog of [...pending("pendingDialogs"), ...pending("pendingQuestions")]) next = applyFrame(next, dialog, this.sink);
     return next;
