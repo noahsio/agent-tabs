@@ -116,6 +116,13 @@ function mergeUnique(existing, additions) {
   return [...list, ...additions.filter((item) => !list.includes(item))];
 }
 
+// Kit 0.4.101-0.4.110 installed maxPerUserInput 50, which paused long unattended runs; take back only that value.
+function withoutFormerTurnLimit(settings) {
+  if (settings.engineTurns?.maxPerUserInput !== 50) return settings;
+  const { engineTurns: { maxPerUserInput: _former, ...engineTurns }, ...rest } = settings;
+  return Object.keys(engineTurns).length === 0 ? rest : { ...rest, engineTurns };
+}
+
 function setupOmoJsonc(home, dryRun, report, log) {
   const file = path.join(home, ".omo/omo.jsonc");
   const original = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
@@ -174,9 +181,8 @@ function main() {
   const skills = CURATED_SKILLS.map((name) => path.join(envInfo.claudeDir, "skills", name)).filter((dir) => fs.existsSync(dir));
   // the fork as a `packages` entry (a legacy skills-dir connection becomes it); the same clone is the Claude plugin's marketplace
   const nextSettings = {
-    ...settings,
+    ...withoutFormerTurnLimit(settings),
     skills: mergeUnique(settings.skills, skills),
-    engineTurns: { maxPerUserInput: 50, ...settings.engineTurns },
     promptCache: { goalBackstopMaxSeconds: 3300, ...settings.promptCache },
   };
   write(settingsFile, asJson(superpowers ? withSuperpowers(nextSettings, superpowers, true, envInfo) : nextSettings));

@@ -51,7 +51,7 @@ const defaultClone = (home: string): string => path.join(home, ".local/share/age
 const agentDirOf = (home: string, env = "system") =>
   env === "second" ? path.join(home, ".omo-second/agent") : path.join(home, ".omo/agent");
 
-const spendDefaults = { engineTurns: { maxPerUserInput: 50 }, promptCache: { goalBackstopMaxSeconds: 3300 } };
+const spendDefaults = { promptCache: { goalBackstopMaxSeconds: 3300 } };
 
 describe("setup-omo", () => {
   it("installs a discoverable coordinate tool without enabling protection or replacing other extensions", async () => {
@@ -103,6 +103,21 @@ describe("setup-omo", () => {
     expect(JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8"))).toEqual(existing);
     expect(fs.existsSync(defaultClone(fx.home))).toBe(false);
     expect(result.stdout).toContain("CodeGraph: подключён");
+  });
+
+  it("takes_back_the_turn_limit_an_earlier_kit_installed_and_keeps_the_rest", () => {
+    const fx = fixture();
+    const dir = agentDirOf(fx.home);
+    fs.mkdirSync(dir, { recursive: true });
+    const written = (engineTurns: object): unknown => {
+      fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify({ skills: [], engineTurns, promptCache: { goalBackstopMaxSeconds: 3300 } }));
+      const result = runSetup(["--home", fx.home], { ...fx.env, OMO_KIT_SUPERPOWERS_URL: "/missing/repository" });
+      expect(result.status, result.stderr).toBe(0);
+      return JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8"));
+    };
+    expect(written({ maxPerUserInput: 50 })).toEqual({ skills: [], ...spendDefaults });
+    expect(written({ maxPerUserInput: 50, maxToolFreePerMinute: 6 })).toEqual({ skills: [], engineTurns: { maxToolFreePerMinute: 6 }, ...spendDefaults });
+    expect(written({ maxPerUserInput: 200 })).toEqual({ skills: [], engineTurns: { maxPerUserInput: 200 }, ...spendDefaults });
   });
 
   it("caps only large catalog windows on managed gateways and preserves existing overrides", () => {
